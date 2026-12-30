@@ -1,6 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { enforceCsrf } from '@/core/http/csrf';
 
 export function proxy(request: NextRequest) {
+  // CSRF protection for cookie-authenticated, state-changing API requests.
+  const csrfRejection = enforceCsrf(request, request.nextUrl.pathname);
+  if (csrfRejection) return csrfRejection;
+
   const ref = request.nextUrl.searchParams.get('ref')?.trim().toUpperCase();
   const res = NextResponse.next();
 

@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        NODE_VERSION: ${NODE_VERSION:-22-slim}
     image: publicfreesuffix/pfs-registry:latest
     container_name: pfs-registry
     restart: unless-stopped

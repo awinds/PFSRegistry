@@ -9,6 +9,12 @@ dist/
 build/
 .vercel/
 
+# Local runtime data (SQLite database, WAL/SHM files) — must not be baked into the image
+data/
+*.db
+*.db-wal
+*.db-shm
+
 # Tests
 coverage/
 __tests__/

@@ -1,25 +1,16 @@
 import { NextResponse } from 'next/server';
-import { listEnabledSuffixes } from '@/services/suffixes';
+import { getOptionalViewer } from '@/core/auth/guards';
+import { listSuffixCatalogForApi } from '@/services/suffixes';
 
 export const dynamic = 'force-dynamic';
 
 /**
  * Public catalog of enabled suffixes available for registration on this panel.
+ * Shared suffixes are visible to everyone; private suffixes only to admins and
+ * explicitly granted users.
  */
-export async function GET() {
-  const rows = listEnabledSuffixes();
-  return NextResponse.json({
-    suffixes: rows.map((s) => ({
-      id: s.id,
-      suffix: s.suffix,
-      suffixUnicode: s.suffixUnicode,
-      source: s.source,
-      visibility: s.visibility,
-      maxPerUser: s.maxPerUser,
-      minLabelLength: s.minLabelLength,
-      maxLabelLength: s.maxLabelLength,
-      externalNsForbidden: s.externalNsForbidden,
-      dnssecAvailable: s.dnssecAvailable
-    }))
-  });
+export async function GET(req: Request) {
+  const viewer = await getOptionalViewer(req);
+  const rows = listSuffixCatalogForApi(viewer);
+  return NextResponse.json({ suffixes: rows });
 }

@@ -1,10 +1,5 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import {
-  clientIpFromHeaders,
-  ipRateLimitKey,
-  isPlausibleIp,
-  UNKNOWN_IP
-} from '@/core/net/real-ip';
+import { clientIpFromHeaders, ipRateLimitKey, isPlausibleIp, UNKNOWN_IP } from '@/core/net/real-ip';
 import { checkRateLimit, clearRateLimitsForTests } from '@/core/net/rate-limit';
 import { decryptSecret, encryptSecret, maskSecret } from '@/core/crypto/secrets';
 
@@ -29,12 +24,20 @@ describe('Real client IP resolution (Cloudflare / Nginx / Direct / Auto)', () =>
     expect(clientIpFromHeaders(headers, { mode: 'auto' })).toBe('203.0.113.42');
   });
 
-  it('ignores spoofed CF-Connecting-IP in auto mode when CF-Ray is absent and falls back to Nginx', () => {
+  it('ignores spoofed CF-Connecting-IP in auto mode when CF-Ray is absent and falls back to XFF', () => {
     const headers = makeHeaders({
       'cf-connecting-ip': '1.2.3.4',
-      'x-real-ip': '198.51.100.77'
+      'x-real-ip': '198.51.100.77',
+      'x-forwarded-for': '198.51.100.77'
     });
     expect(clientIpFromHeaders(headers, { mode: 'auto' })).toBe('198.51.100.77');
+  });
+
+  it('does not trust a bare spoofable X-Real-IP in auto mode', () => {
+    const headers = makeHeaders({
+      'x-real-ip': '198.51.100.77'
+    });
+    expect(clientIpFromHeaders(headers, { mode: 'auto' })).toBe(UNKNOWN_IP);
   });
 
   it('parses X-Forwarded-For skipping trusted proxy hops in nginx mode', () => {
@@ -44,9 +47,7 @@ describe('Real client IP resolution (Cloudflare / Nginx / Direct / Auto)', () =>
     expect(clientIpFromHeaders(headers, { mode: 'nginx', trustedProxyCount: 2 })).toBe(
       '198.51.100.25'
     );
-    expect(clientIpFromHeaders(headers, { mode: 'nginx', trustedProxyCount: 1 })).toBe(
-      '10.0.0.2'
-    );
+    expect(clientIpFromHeaders(headers, { mode: 'nginx', trustedProxyCount: 1 })).toBe('10.0.0.2');
   });
 
   it('ignores all proxy headers in direct mode and uses socket remoteAddress or unknown', () => {
@@ -56,9 +57,9 @@ describe('Real client IP resolution (Cloudflare / Nginx / Direct / Auto)', () =>
       'x-forwarded-for': '203.0.113.99'
     });
     expect(clientIpFromHeaders(headers, { mode: 'direct' })).toBe(UNKNOWN_IP);
-    expect(
-      clientIpFromHeaders(headers, { mode: 'direct', remoteAddress: '192.0.2.10' })
-    ).toBe('192.0.2.10');
+    expect(clientIpFromHeaders(headers, { mode: 'direct', remoteAddress: '192.0.2.10' })).toBe(
+      '192.0.2.10'
+    );
   });
 
   it('rejects garbage IP strings and normalizes IPv6 to /64 for rate limiting', () => {

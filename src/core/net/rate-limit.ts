@@ -16,8 +16,12 @@ export const RATE_LIMIT_BUCKETS: Record<string, RateLimitRule> = {
   'admin.write': { limit: 60, windowMs: 60_000 }
 };
 
+const MAX_STORE_ENTRIES = 10_000;
+
 interface BucketEntry {
   timestamps: number[];
+  /** Window length of the bucket that created this entry (for expiry pruning). */
+  windowMs: number;
 }
 
 const globalStore = globalThis as unknown as {
@@ -37,6 +41,36 @@ export interface RateLimitResult {
   retryAfterSec: number;
 }
 
+/**
+ * Evicts stale entries from the store before falling back to removing the
+ * least-recently-touched entry. This prevents a spray attack with many distinct
+ * identities from evicting legitimate buckets and thereby bypassing limits.
+ */
+function pruneStore(store: Map<string, BucketEntry>, now: number): void {
+  if (store.size <= MAX_STORE_ENTRIES) return;
+
+  // 1. Drop entries whose entire timestamp window has expired.
+  for (const [key, entry] of store) {
+    const cutoff = now - entry.windowMs;
+    const latest = entry.timestamps.length ? entry.timestamps[entry.timestamps.length - 1] : 0;
+    const oldest = entry.timestamps[0] ?? 0;
+    // An entry is stale if it has no timestamps or all are older than its window.
+    if (entry.timestamps.length === 0 || latest <= cutoff) {
+      store.delete(key);
+    } else if (oldest <= cutoff && entry.timestamps.length === 1) {
+      store.delete(key);
+    }
+  }
+
+  // 2. If still over the cap, remove the oldest entries (Map preserves insertion
+  //    order and we re-insert on touch, so this approximates LRU).
+  while (store.size > MAX_STORE_ENTRIES) {
+    const firstKey = store.keys().next().value;
+    if (firstKey === undefined) break;
+    store.delete(firstKey);
+  }
+}
+
 export function checkRateLimit(
   bucket: keyof typeof RATE_LIMIT_BUCKETS | string,
   identity: string,
@@ -49,9 +83,13 @@ export function checkRateLimit(
 
   let entry = store.get(key);
   if (!entry) {
-    entry = { timestamps: [] };
-    store.set(key, entry);
+    entry = { timestamps: [], windowMs: rule.windowMs };
+  } else {
+    // Re-insert so insertion order ~ recency (LRU approximation).
+    store.delete(key);
   }
+  entry.windowMs = rule.windowMs;
+  store.set(key, entry);
 
   entry.timestamps = entry.timestamps.filter((ts) => ts > cutoff);
 
@@ -63,11 +101,7 @@ export function checkRateLimit(
 
   entry.timestamps.push(now);
 
-  // Prevent unbounded memory growth under spray attacks
-  if (store.size > 10_000) {
-    const firstKey = store.keys().next().value;
-    if (firstKey) store.delete(firstKey);
-  }
+  pruneStore(store, now);
 
   return {
     allowed: true,

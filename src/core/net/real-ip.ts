@@ -2,13 +2,15 @@
  * Adaptive Real Client IP Resolution.
  *
  * Supports all common deployment topologies via `TRUST_PROXY`:
- *  - `auto` (default): detects Cloudflare (`CF-Connecting-IP` + `CF-Ray`),
- *    then Nginx (`X-Real-IP` / `X-Forwarded-For` rightmost untrusted hop),
- *    then falls back to direct socket/unknown.
+ *  - `direct` (default): ignores proxy headers to prevent IP spoofing when
+ *    directly exposed. Use this unless the app sits behind a trusted proxy.
+ *  - `auto`: detects Cloudflare (`CF-Connecting-IP` + `CF-Ray`), then Nginx
+ *    (`X-Real-IP` / `X-Forwarded-For` rightmost untrusted hop), then falls
+ *    back to direct socket/unknown. Only safe behind a proxy that overwrites
+ *    these headers.
  *  - `cloudflare`: trusts `CF-Connecting-IP`, falls back to Nginx chain
  *    (supports CF -> Nginx -> Node.js).
  *  - `nginx`: trusts `X-Real-IP`, then `X-Forwarded-For` skipping `TRUSTED_PROXY_COUNT` hops.
- *  - `direct`: ignores proxy headers to prevent IP spoofing when directly exposed.
  */
 
 export type TrustProxyMode = 'auto' | 'cloudflare' | 'nginx' | 'direct';
@@ -16,11 +18,11 @@ export type TrustProxyMode = 'auto' | 'cloudflare' | 'nginx' | 'direct';
 export const UNKNOWN_IP = 'unknown';
 
 export function trustProxyMode(): TrustProxyMode {
-  const raw = (process.env.TRUST_PROXY ?? 'auto').trim().toLowerCase();
+  const raw = (process.env.TRUST_PROXY ?? 'direct').trim().toLowerCase();
   if (raw === 'cloudflare' || raw === 'nginx' || raw === 'direct' || raw === 'auto') {
     return raw;
   }
-  return 'auto';
+  return 'direct';
 }
 
 export function isPlausibleIp(value: string): boolean {
@@ -71,16 +73,18 @@ export function clientIpFromHeaders(
     }
   }
 
-  // Nginx / reverse proxy headers
+  // Nginx / reverse proxy headers. Do NOT trust a bare X-Real-IP: an attacker
+  // directly reaching the app can set it to spoof a fresh rate-limit identity.
+  // Only honour it when the mode explicitly trusts a proxy or a forwarded chain
+  // is present (the proxy itself injected XFF).
   const realIp = headers.get('x-real-ip');
-  if (realIp && isPlausibleIp(realIp)) {
+  const hasProxyChainSignal = mode === 'nginx' || Boolean(headers.get('x-forwarded-for'));
+  if (hasProxyChainSignal && realIp && isPlausibleIp(realIp)) {
     return realIp.trim();
   }
 
-  const rawCount =
-    options?.trustedProxyCount ?? Number(process.env.TRUSTED_PROXY_COUNT ?? 1);
-  const trustedCount =
-    Number.isFinite(rawCount) && rawCount >= 0 ? Math.floor(rawCount) : 1;
+  const rawCount = options?.trustedProxyCount ?? Number(process.env.TRUSTED_PROXY_COUNT ?? 1);
+  const trustedCount = Number.isFinite(rawCount) && rawCount >= 0 ? Math.floor(rawCount) : 1;
 
   const xff = headers.get('x-forwarded-for');
   if (xff) {

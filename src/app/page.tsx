@@ -6,21 +6,13 @@ import { DomainSearchClient } from '@/components/home/domain-search-client';
 import { ShowcaseSections } from '@/components/home/showcase-sections';
 import { HomeFaqPreview } from '@/components/home/home-faq-preview';
 import { getPageContext } from '@/lib/page-context';
-import { listEnabledSuffixes } from '@/services/suffixes';
+import { listSuffixCatalogForApi } from '@/services/suffixes';
 
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
   const { site, user } = await getPageContext();
-  const suffixes = listEnabledSuffixes().map((s) => ({
-    id: s.id,
-    suffix: s.suffix,
-    suffixUnicode: s.suffixUnicode,
-    maxPerUser: s.maxPerUser,
-    minLabelLength: s.minLabelLength,
-    maxLabelLength: s.maxLabelLength,
-    externalNsForbidden: s.externalNsForbidden
-  }));
+  const suffixes = listSuffixCatalogForApi(user);
 
   const db = getDb();
   const countRow = db

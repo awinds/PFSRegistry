@@ -16,7 +16,9 @@ const SAMPLE_SITE: PublicSiteConfig = {
   homepageUrl: 'https://acme-nic.org/',
   oauthProviders: { github: true, google: true },
   requireGithubVerify: false,
-  githubMinAgeMonths: 0
+  githubMinAgeMonths: 0,
+  uiTheme: 'vercel',
+  gaId: ''
 };
 
 describe('Legal & Compliance documents auto-substitution (all 8 BigLaw docs)', () => {

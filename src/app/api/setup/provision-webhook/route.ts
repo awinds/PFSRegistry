@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getRegistryDriver, RegistryDriverError } from '@/core/drivers/registry';
 import { ApiError, handleApiError, requireAdmin } from '@/core/auth/guards';
+import { assertSafeOutboundUrl } from '@/core/net/ssrf';
+import { checkRequestRateLimit } from '@/core/net/rate-limit';
 import { RECOMMENDED_PFS_WEBHOOK_EVENTS } from '@/core/webhooks/pfs-verify';
 import { getSetting, isSetupCompleted, setSettings } from '@/services/settings';
 
@@ -39,10 +41,26 @@ export async function POST(req: Request) {
     const completed = isSetupCompleted();
     if (completed) {
       await requireAdmin();
+    } else {
+      // Unauthenticated before setup completes — rate-limit and validate the
+      // upstream base URL so this cannot be used as an SSRF probe.
+      const rl = checkRequestRateLimit(req, 'setup.submit');
+      if (!rl.allowed) {
+        throw new ApiError('Too many setup attempts', 429, 'rate_limited');
+      }
     }
 
     const body = provisionSchema.parse(await req.json());
     const { baseUrl, apiToken } = resolveDriverConfig(body);
+    await assertSafeOutboundUrl(baseUrl, { allowHttp: true, label: 'PFS API Base URL' }).catch(
+      (err: unknown) => {
+        throw new ApiError(
+          err instanceof Error ? err.message : 'Invalid PFS API Base URL',
+          400,
+          'invalid_url'
+        );
+      }
+    );
     const driver = getRegistryDriver({ baseUrl, apiToken });
     const events = body.events ?? [...RECOMMENDED_PFS_WEBHOOK_EVENTS];
 
@@ -113,10 +131,24 @@ export async function DELETE(req: Request) {
     const completed = isSetupCompleted();
     if (completed) {
       await requireAdmin();
+    } else {
+      const rl = checkRequestRateLimit(req, 'setup.submit');
+      if (!rl.allowed) {
+        throw new ApiError('Too many setup attempts', 429, 'rate_limited');
+      }
     }
 
     const body = deleteSchema.parse(await req.json());
     const { baseUrl, apiToken } = resolveDriverConfig(body);
+    await assertSafeOutboundUrl(baseUrl, { allowHttp: true, label: 'PFS API Base URL' }).catch(
+      (err: unknown) => {
+        throw new ApiError(
+          err instanceof Error ? err.message : 'Invalid PFS API Base URL',
+          400,
+          'invalid_url'
+        );
+      }
+    );
     const driver = getRegistryDriver({ baseUrl, apiToken });
 
     await driver.deleteWebhook(body.webhookId);

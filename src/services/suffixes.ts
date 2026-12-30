@@ -323,6 +323,7 @@ export interface ApiSuffixView {
   suffixUnicode: string;
   minLabelLength: number;
   maxLabelLength: number;
+  maxPerUser: number | null;
   source: 'official' | 'byos';
   visibility: 'shared' | 'private';
   dnssecAvailable: boolean;
@@ -349,6 +350,7 @@ export function listSuffixCatalogForApi(
     suffixUnicode: s.suffixUnicode,
     minLabelLength: s.minLabelLength,
     maxLabelLength: s.maxLabelLength,
+    maxPerUser: s.maxPerUser,
     source: s.source,
     visibility: s.visibility,
     dnssecAvailable: s.dnssecAvailable,

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
 import { z } from 'zod';
 import { ApiError, handleApiError, requireAdmin } from '@/core/auth/guards';
+import { assertSafeOutboundHost } from '@/core/net/ssrf';
+import { checkRequestRateLimit } from '@/core/net/rate-limit';
 import { isSetupCompleted } from '@/services/settings';
 import { buildTestEmail } from '@/core/drivers/mail/templates';
 
@@ -24,13 +26,28 @@ const testSmtpSchema = z.object({
  */
 export async function POST(req: Request) {
   try {
-    if (isSetupCompleted()) {
+    const completed = isSetupCompleted();
+    if (completed) {
       await requireAdmin();
+    } else {
+      // Setup is not complete yet: this endpoint is unauthenticated, so it must
+      // be rate-limited and protected from connecting to arbitrary internal hosts.
+      const rl = checkRequestRateLimit(req, 'setup.submit');
+      if (!rl.allowed) {
+        throw new ApiError('Too many setup attempts', 429, 'rate_limited');
+      }
     }
 
     const body = testSmtpSchema.parse(await req.json());
+    const safeHost = await assertSafeOutboundHost(body.host, 'SMTP host').catch((err: unknown) => {
+      throw new ApiError(
+        err instanceof Error ? err.message : 'Invalid SMTP host',
+        400,
+        'invalid_smtp_host'
+      );
+    });
     const transporter = nodemailer.createTransport({
-      host: body.host,
+      host: safeHost,
       port: body.port,
       secure: body.secure,
       ...(body.user ? { auth: { user: body.user, pass: body.pass } } : {}),
@@ -60,10 +77,11 @@ export async function POST(req: Request) {
   } catch (err) {
     if (err instanceof ApiError) return handleApiError(err);
     if (err instanceof z.ZodError) return handleApiError(err);
+    console.error('[setup/test-smtp] SMTP test failed:', err);
     return NextResponse.json(
       {
         ok: false,
-        error: err instanceof Error ? err.message : 'SMTP connection or delivery failed',
+        error: 'SMTP connection or delivery failed',
         code: 'smtp_test_failed'
       },
       { status: 400 }

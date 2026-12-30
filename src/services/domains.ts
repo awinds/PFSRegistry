@@ -21,6 +21,7 @@ import {
   type WhoisContactFields
 } from '@/core/validation/domain';
 import { getSetting } from './settings';
+import { canUserAccessSuffix, hasOwnerRegistrationTreatment } from './suffixes';
 
 export function countUserActiveDomains(userId: string): number {
   const db = getDb();
@@ -103,7 +104,7 @@ export function serializeDomain(
 export async function checkDomainAvailability(
   suffixId: string,
   rawLabel: string,
-  _viewer?: { id: string; role: string } | null
+  viewer?: { id: string; role: string } | null
 ) {
   const db = getDb();
   const suffixRow = db.select().from(suffixes).where(eq(suffixes.id, suffixId)).get();
@@ -113,6 +114,9 @@ export async function checkDomainAvailability(
       404,
       'suffix_unavailable'
     );
+  }
+  if (!canUserAccessSuffix(suffixRow, viewer)) {
+    throw new ApiError('You do not have access to this suffix', 403, 'suffix_access_denied');
   }
 
   const label = rawLabel.trim().toLowerCase();
@@ -237,6 +241,13 @@ export async function registerUserDomain(params: {
   if (!suffixRow || !suffixRow.enabled) {
     throw new ApiError('This suffix is not accepting registrations', 403, 'suffix_disabled');
   }
+  if (!canUserAccessSuffix(suffixRow, params.user)) {
+    throw new ApiError(
+      'This suffix is private and you do not have access to it',
+      403,
+      'suffix_access_denied'
+    );
+  }
 
   const label = params.label.trim().toLowerCase();
   if (label.length < suffixRow.minLabelLength || label.length > suffixRow.maxLabelLength) {
@@ -257,11 +268,11 @@ export async function registerUserDomain(params: {
     );
   }
 
-  // Enforce per-suffix max per user quota (admins exempt)
+  // Enforce per-suffix max per user quota (admins and explicitly granted users are exempt)
   if (
     suffixRow.maxPerUser !== null &&
     suffixRow.maxPerUser !== undefined &&
-    params.user.role !== 'admin'
+    !hasOwnerRegistrationTreatment(suffixRow, params.user)
   ) {
     const suffixUsed = countUserDomainsInSuffix(params.user.id, suffixRow.id);
     if (suffixUsed >= suffixRow.maxPerUser) {

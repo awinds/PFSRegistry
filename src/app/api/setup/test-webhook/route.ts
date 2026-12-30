@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ApiError, handleApiError, requireAdmin } from '@/core/auth/guards';
 import { signPfsWebhookPayload, verifyPfsWebhookSignature } from '@/core/webhooks/pfs-verify';
+import { checkRequestRateLimit } from '@/core/net/rate-limit';
 import { getSetting, isSetupCompleted } from '@/services/settings';
 import { processPfsWebhookEvent } from '@/services/webhook-sync';
 
@@ -22,6 +23,12 @@ export async function POST(req: Request) {
     const completed = isSetupCompleted();
     if (completed) {
       await requireAdmin();
+    } else {
+      // Unauthenticated before setup completes — rate-limit it.
+      const rl = checkRequestRateLimit(req, 'setup.submit');
+      if (!rl.allowed) {
+        throw new ApiError('Too many setup attempts', 429, 'rate_limited');
+      }
     }
 
     const raw = await req.json().catch(() => ({}));
